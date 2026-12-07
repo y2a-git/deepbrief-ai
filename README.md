@@ -28,7 +28,7 @@ Most AI research agents require **3+ paid API keys** and heavy frameworks just t
 
 ## 🎬 Demo
 
-> *(Tip: Replace this section with a 15-second GIF or screenshot of your app in action!)*
+> https://deepbrief-ai-demo.streamlit.app/
 
 ---
 
