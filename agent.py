@@ -1,0 +1,199 @@
+import os
+import json
+import re
+from datetime import datetime
+from typing import Callable, Dict, List, Optional
+from openai import OpenAI
+from ddgs import DDGS
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _extract_json(text: str) -> dict:
+    """Safely extract a JSON object from an LLM response."""
+    cleaned = text.strip()
+    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+    if match:
+        cleaned = match.group(1)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            try:
+                return json.loads(cleaned[start : end + 1])
+            except json.JSONDecodeError:
+                pass
+    return {}
+
+
+class DeepBriefAgent:
+    """Autonomous multi-step web research and briefing agent."""
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        model: Optional[str] = None,
+    ):
+        self.api_key = api_key or os.getenv("LLM_API_KEY", "")
+        self.base_url = base_url or os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
+        self.model = model or os.getenv("LLM_MODEL", "gpt-6.1-terra")
+
+        if not self.api_key:
+            raise ValueError("An API key is required. Add it in the sidebar or .env file.")
+
+        self.client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+
+    def _call_llm(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=temperature,
+        )
+        return response.choices[0].message.content or ""
+
+    def web_search(self, query: str, max_results: int = 5) -> List[Dict[str, str]]:
+        """Perform a free live web search using DDGS."""
+        results: List[Dict[str, str]] = []
+        try:
+            with DDGS() as ddgs:
+                raw_results = list(ddgs.text(query, max_results=max_results))
+                for item in raw_results:
+                    results.append(
+                        {
+                            "title": item.get("title", "No Title"),
+                            "url": item.get("href", ""),
+                            "snippet": item.get("body", ""),
+                        }
+                    )
+        except Exception as exc:
+            results.append(
+                {
+                    "title": "Search Notice",
+                    "url": "",
+                    "snippet": f"Search error for '{query}': {str(exc)}",
+                }
+            )
+        return results
+
+    def plan_queries(self, topic: str, depth: int = 3) -> List[str]:
+        """Step 1: Break the topic into targeted search queries."""
+        current_year = datetime.now().year
+        system_prompt = (
+            "You are a senior research strategist. Generate concise, high-signal web search "
+            "queries to thoroughly research a topic. Return ONLY valid JSON in the format: "
+            '{"queries": ["query 1", "query 2"]}'
+        )
+        user_prompt = (
+            f"Topic: {topic}\n"
+            f"Current Year: {current_year}\n"
+            f"Generate {depth} distinct search queries covering overview, latest developments, "
+            "and key data/competitors."
+        )
+        raw = self._call_llm(system_prompt, user_prompt, temperature=0.2)
+        parsed = _extract_json(raw)
+        queries = parsed.get("queries", [])
+        if not isinstance(queries, list) or not queries:
+            return [topic, f"{topic} trends {current_year}", f"{topic} key analysis"]
+        return [str(q) for q in queries[:depth]]
+
+    def reflect_and_expand(self, topic: str, findings: List[Dict[str, str]]) -> Optional[str]:
+        """Step 2: Critique gathered research and identify one missing angle."""
+        condensed = "\n".join(
+            f"- {f['title']}: {f['snippet'][:180]}" for f in findings[:10]
+        )
+        system_prompt = (
+            "You are a critical fact-checker. Review the research snippets and decide if one "
+            "important follow-up search query is needed to fill gaps. Return ONLY valid JSON: "
+            '{"needs_followup": true/false, "followup_query": "query or empty string"}'
+        )
+        user_prompt = f"Original Topic: {topic}\n\nFindings so far:\n{condensed}"
+        raw = self._call_llm(system_prompt, user_prompt, temperature=0.2)
+        parsed = _extract_json(raw)
+        if parsed.get("needs_followup") and parsed.get("followup_query"):
+            return str(parsed["followup_query"])
+        return None
+
+    def synthesize_report(self, topic: str, findings: List[Dict[str, str]]) -> str:
+        """Step 3: Synthesize verified sources into an executive Markdown briefing."""
+        unique_sources = {}
+        for item in findings:
+            url = item.get("url", "")
+            if url and url not in unique_sources:
+                unique_sources[url] = item
+
+        source_context = ""
+        for idx, (url, item) in enumerate(unique_sources.items(), start=1):
+            source_context += (
+                f"[{idx}] Title: {item['title']}\n"
+                f"URL: {url}\n"
+                f"Summary: {item['snippet']}\n\n"
+            )
+
+        system_prompt = (
+            "You are an executive analyst. Write a clear, insightful, well-structured Markdown "
+            "briefing based strictly on the provided sources. Cite facts inline using [1], [2], etc. "
+            "Include these sections:\n"
+            "1. Executive Summary\n"
+            "2. Key Findings & Insights\n"
+            "3. Opportunities, Risks & Strategic Takeaways\n"
+            "4. Sources (bullet list with clickable Markdown links)"
+        )
+        user_prompt = (
+            f"Topic: {topic}\n"
+            f"Date: {datetime.now().strftime('%B %d, %Y')}\n\n"
+            f"Research Material:\n{source_context}"
+        )
+        return self._call_llm(system_prompt, user_prompt, temperature=0.4)
+
+    def run_research(
+        self,
+        topic: str,
+        depth: int = 3,
+        status_callback: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, object]:
+        """Execute the complete autonomous research loop."""
+        def log(msg: str) -> None:
+            if status_callback:
+                status_callback(msg)
+
+        log("Planning search strategy...")
+        queries = self.plan_queries(topic, depth=depth)
+
+        all_findings: List[Dict[str, str]] = []
+        for idx, query in enumerate(queries, start=1):
+            log(f"Searching web ({idx}/{len(queries)}): '{query}'")
+            all_findings.extend(self.web_search(query, max_results=4))
+
+        log("Reviewing findings for knowledge gaps...")
+        followup = self.reflect_and_expand(topic, all_findings)
+        if followup:
+            queries.append(followup)
+            log(f"Running follow-up search: '{followup}'")
+            all_findings.extend(self.web_search(followup, max_results=4))
+
+        log("Synthesizing cited executive briefing...")
+        report = self.synthesize_report(topic, all_findings)
+
+        log("Research complete!")
+        return {
+            "topic": topic,
+            "queries": queries,
+            "sources": all_findings,
+            "report": report,
+        }
+
+
+if __name__ == "__main__":
+    user_topic = input("Enter a research topic: ").strip()
+    if user_topic:
+        agent = DeepBriefAgent()
+        output = agent.run_research(user_topic, status_callback=print)
+        print("\n" + "=" * 60 + "\n")
+        print(output["report"])
