@@ -68,3 +68,8 @@ Run regression tests with `python -m unittest discover -v` after installing any 
 ### Model integration checkpoint
 
 Hosted UI now restricts endpoints to built-in cloud providers. For a trusted local installation, set `DEEPBRIEF_LOCAL_MODE=1` before starting Streamlit to enable Ollama and custom endpoints. Do not enable this flag on a public deployment. Live provider compatibility remains unverified.
+
+
+### Workspace checkpoint
+
+Added a briefing/evidence tab layout, retrieved-source and query counts, session-persistent reports, and a clear-research action. Browser visual and accessibility verification is pending.
