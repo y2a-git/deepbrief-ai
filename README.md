@@ -73,3 +73,8 @@ Hosted UI now restricts endpoints to built-in cloud providers. For a trusted loc
 ### Workspace checkpoint
 
 Added a briefing/evidence tab layout, retrieved-source and query counts, session-persistent reports, and a clear-research action. Browser visual and accessibility verification is pending.
+
+
+### Stabilization checkpoint
+
+Search execution now uses up to three concurrent workers and avoids duplicate follow-up queries. Added regression tests for deduplication and bounded fallback planning. Latency benchmarks remain pending.
