@@ -78,3 +78,9 @@ Added a briefing/evidence tab layout, retrieved-source and query counts, session
 ### Stabilization checkpoint
 
 Search execution now uses up to three concurrent workers and avoids duplicate follow-up queries. Added regression tests for deduplication and bounded fallback planning. Latency benchmarks remain pending.
+
+
+### Document capabilities
+
+Download research briefings as Markdown, PDF or DOCX. Exports are generated in memory using local libraries and preserve source reference text.
+Basic formatting only; complex layouts and full multilingual PDF rendering are not guaranteed. Browser and office application acceptance remains pending.
