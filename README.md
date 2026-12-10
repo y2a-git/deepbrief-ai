@@ -56,3 +56,10 @@ python -m streamlit run app.py
 ```
 
 Configure a supported provider and model in the app. Search does not require a separate search API key; model providers may require credentials or charge fees. Web search requires internet access, including when using a local model. Reports are based on search results and model synthesis; independently verify citations and important claims. Avoid sending confidential research to external providers.
+
+
+## Development checkpoint
+
+Development branch: bounded research requests, source URL filtering, numeric citation range checks, insufficient-evidence handling and regression tests. Source snippets are not independently fact-checked. Enter provider credentials explicitly in the web interface.
+
+Run regression tests with `python -m unittest discover -v` after installing any required dependencies. Test and release verification are pending.
