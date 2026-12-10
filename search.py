@@ -4,10 +4,13 @@ import os
 import re
 from threading import BoundedSemaphore
 from typing import Protocol
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException, RatelimitException, TimeoutException
+
+from evidence import canonical_url
 
 SEARCH_TIMEOUT = 7
 DDGS_BACKENDS = frozenset(
@@ -52,24 +55,76 @@ class DDGSSearchProvider:
         self.backend = configured_backend(backend)
 
     def search(self, query, max_results):
+        return self._search_backend(query, max_results, self.backend)
+
+    def alternative_search(self, query, max_results):
+        backend = "mojeek" if self.backend == "brave" else "brave"
+        return self._search_backend(query, max_results, backend)
+
+    def _search_backend(self, query, max_results, backend):
         # Cap concurrent DDGS calls across hosted sessions as well as per run.
         if not _DDGS_SLOTS.acquire(timeout=SEARCH_TIMEOUT):
             raise DDGSException("Search capacity reached")
         try:
             with DDGS(timeout=SEARCH_TIMEOUT) as client:
-                rows = client.text(query, max_results=max_results, backend=self.backend)
+                rows = client.text(query, max_results=max_results, backend=backend)
         finally:
             _DDGS_SLOTS.release()
         return [
             {
                 "title": row.get("title"),
-                "url": row.get("href"),
+                "url": normalize_destination(row.get("href"), backend),
                 "snippet": row.get("body"),
-                "search_backend": self.backend,
+                "search_backend": backend,
             }
-            for row in rows[:max_results]
             if isinstance(row, dict)
+            else {}
+            for row in rows[:max_results]
         ]
+
+
+def normalize_destination(url, backend):
+    """Unwrap a known local redirect format without resolving or fetching it."""
+    if (
+        not isinstance(url, str)
+        or len(url) > 2048
+        or any(not c.isprintable() or c.isspace() for c in url)
+    ):
+        return None
+    try:
+        parts = urlsplit(url)
+        if parts.path.startswith("/go/v1/"):
+            # DDGS exposes neither the origin nor a destination for these opaque paths.
+            return None
+        known_redirect = parts.path in {"/l", "/l/"} and (
+            (not parts.scheme and not parts.netloc and backend == "duckduckgo")
+            or (
+                parts.scheme == "https"
+                and parts.netloc in {"duckduckgo.com", "www.duckduckgo.com"}
+            )
+        )
+        if known_redirect:
+            if parts.fragment:
+                return None
+            fields = parse_qsl(
+                parts.query,
+                keep_blank_values=True,
+                strict_parsing=True,
+                max_num_fields=8,
+            )
+            destinations = [value for key, value in fields if key == "uddg"]
+            if len(destinations) != 1 or any(
+                key not in {"uddg", "rut"} for key, _ in fields
+            ):
+                return None
+            url = destinations[0]
+            if urlsplit(url).path in {"/l", "/l/"} or urlsplit(url).path.startswith(
+                "/go/v1/"
+            ):
+                return None
+    except ValueError:
+        return None
+    return url if canonical_url(url) else None
 
 
 def failure_reason(error):

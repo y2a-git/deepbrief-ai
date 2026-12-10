@@ -19,6 +19,7 @@ from search import SearchConfigurationError
 
 SEARCH_MESSAGES = {
     "empty": "No results returned.",
+    "unusable": "Results were returned without a usable destination and excerpt.",
     "timeout": "Search timed out.",
     "rate_limited": "The search service limited requests. Try again later.",
     "transient": "The search service was temporarily unreachable.",
@@ -51,6 +52,10 @@ def show_briefing(result):
             if not references or claim["invalid"]:
                 st.caption(
                     "Review required. One or more references lacked a matching snippet excerpt."
+                )
+            if claim.get("citation_repaired"):
+                st.caption(
+                    "Review required. The model added this citation in a second pass."
                 )
             if claim.get("unmatched_numbers"):
                 st.caption(
@@ -141,6 +146,12 @@ def show_result(result):
     with st.expander("Performance breakdown"):
         for stage, seconds in result["timings"].items():
             st.text(f"{stage.replace('_', ' ').capitalize()}: {seconds:.2f} s")
+    if "raw_search_rows" in result:
+        st.caption(
+            f"{result['raw_search_rows']} search rows · {len(result['sources'])} retained sources"
+        )
+    if result.get("search_fallbacks"):
+        st.caption("An alternative search route was tried.")
     if result.get("search_retries"):
         st.caption(f"Search retries used: {result['search_retries']}")
     if result["search_errors"]:
@@ -200,19 +211,20 @@ def main():
     st.info(
         "The AI provider receives your topic and retrieved snippets. The configured web search backend receives search queries "
         "derived from your topic, including when the model runs locally. Enter only information you can "
-        "share with those providers. Automatic routing may send a query to several search services."
+        "share with those providers. Automatic routing and fallback may send a query to several search services."
     )
     if st.button("Launch research", type="primary"):
         st.session_state.pop("research_result", None)
         if not topic.strip() or not model.strip() or not key.strip():
             st.warning("Enter a topic, model ID and API key.")
         else:
+            status = st.status("Research in progress", expanded=True)
             try:
                 with (
                     DeepBriefAgent(
                         api_key=key, base_url=endpoint, model=model
                     ) as agent,
-                    st.status("Research in progress", expanded=True) as status,
+                    status,
                 ):
                     result = agent.run_research(
                         topic.strip(), mode=mode, status_callback=st.text
@@ -222,8 +234,10 @@ def main():
                     )
                 st.session_state["research_result"] = result
             except SearchConfigurationError as error:
+                status.update(label="Research failed", state="error", expanded=False)
                 st.error(str(error))
             except Exception:  # noqa: BLE001 - avoid logging provider or research data.
+                status.update(label="Research failed", state="error", expanded=False)
                 st.error(
                     "Research failed. Check the model, credentials and network connection."
                 )

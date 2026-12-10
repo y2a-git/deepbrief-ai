@@ -374,3 +374,5 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(len(app.error), 1)
             self.assertNotIn("synthetic private detail", app.error[0].value)
+            self.assertEqual(app.status[0].label, "Research failed")
+            self.assertEqual(app.status[0].state, "error")

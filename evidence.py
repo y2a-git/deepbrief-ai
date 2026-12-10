@@ -1,6 +1,7 @@
 """Bound retrieved evidence and validate model references without judging truth."""
 
 import hashlib
+import ipaddress
 import re
 from urllib.parse import urlsplit, urlunsplit
 
@@ -33,6 +34,9 @@ def canonical_url(url):
     if (
         not isinstance(url, str)
         or len(url) > 2048
+        or re.search(
+            r"%(?![0-9a-f]{2})|%(?:0[0-9a-f]|1[0-9a-f]|7f)", url, re.IGNORECASE
+        )
         or any(c.isspace() or not c.isprintable() or c in '<>\\()[]"\x60' for c in url)
     ):
         return None
@@ -54,6 +58,21 @@ def canonical_url(url):
         return None
     if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.?", ascii_host):
         return None
+    hostname = ascii_host.rstrip(".")
+    if "." not in hostname or hostname.endswith(
+        (".localhost", ".local", ".internal", ".home.arpa")
+    ):
+        return None
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        if re.fullmatch(
+            r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", hostname
+        ):
+            return None
+    else:
+        if not address.is_global:
+            return None
     if port and (parsed.scheme, port) not in {("https", 443), ("http", 80)}:
         ascii_host += f":{port}"
     # Preserve unknown parameters, their order, and SPA route fragments.
@@ -64,6 +83,14 @@ def canonical_url(url):
     )
     fragment = parsed.fragment if parsed.fragment.startswith(("/", "!")) else ""
     return urlunsplit((parsed.scheme, ascii_host, parsed.path or "/", query, fragment))
+
+
+def source_title(value):
+    title = plain(value, 360)
+    prefix = re.match(r"[\w-]+(?: [\w-]+)?", title)
+    if prefix and re.search(r"(?<=[!?])" + re.escape(prefix[0]) + r"\b", title):
+        return ""
+    return title[:180]
 
 
 def collect_sources(findings, limit):
@@ -78,7 +105,7 @@ def collect_sources(findings, limit):
         sources[url] = {
             "id": hashlib.sha256(url.encode()).hexdigest()[:16],
             "index": len(sources) + 1,
-            "title": plain(item.get("title"), 180) or "Untitled result",
+            "title": source_title(item.get("title")) or "Untitled result",
             "url": item["url"],
             "hostname": urlsplit(url).hostname,
             "snippet": snippet,
@@ -230,6 +257,8 @@ def render_report(claims, sources, conflicts):
                     labels.append("[citation indexes only]")
             elif claim["invalid"]:
                 labels.append("[unverified citation]")
+            if claim.get("citation_repaired"):
+                labels.append("[citation repaired by model; review required]")
             if claim.get("unmatched_numbers"):
                 labels.append("[numeric detail not present in cited excerpts]")
             lines.append(f"- {text} {' '.join(labels)}")

@@ -36,20 +36,24 @@ These are upper limits. Search uses up to three workers per run by default. Set 
 
 Set `DEEPBRIEF_SEARCH_BACKEND` in the process environment or local `.env` before starting DeepBrief. The default, `auto`, lets DDGS choose among available text search engines. To use one engine, set `brave`, `duckduckgo`, `grokipedia`, `mojeek`, `startpage`, `wikipedia`, or `yahoo`. Unsupported values are rejected before a request. The UI reports the configured routing on each source. With `auto`, DDGS does not expose the individual engine that returned each result.
 
-The application uses a seven-second DDGS request timeout, per-run worker limits, and at most five simultaneous DDGS calls per process. DDGS can contact several engines within a single automatic call, so the seven seconds is a timeout setting for the underlying operations, not a wall-clock limit for a research run. A run can retry one timed-out search or identifiable transient network failure after a short randomized delay. The initial queries and follow-up share that retry budget. Empty responses and ordinary provider errors receive no automatic retry. Rate-limit feedback suppresses retries and further searches in that run. The UI distinguishes empty results, timeouts, rate limits, and provider failures. Partial results remain available as evidence when other searches fail.
+The application uses a seven-second DDGS request timeout, per-run worker limits, and at most five simultaneous DDGS calls per process. DDGS can contact several engines within a single automatic call, so the seven seconds is a timeout setting for the underlying operations, not a wall-clock limit for a research run. Initial and follow-up searches share one extra call per run. A timeout or identifiable transient error can use it for a retry with jitter. A query whose raw results contain no usable evidence can use it to try Brave, or Mojeek if Brave was selected. Rate-limit feedback suppresses the extra call and follow-up. The UI displays raw rows and retained sources separately and identifies empty, unusable, timed-out, rate-limited, and failed queries. Partial evidence remains available.
+
+The application validates result destinations before treating rows as evidence. It can decode an explicit destination in a recognized DuckDuckGo wrapper without visiting the URL. Opaque `/go/v1/` links, ambiguous destinations, and malformed URLs are discarded. Suspected concatenated titles are displayed as untitled when the individual title cannot be established.
+
+Planning fills gaps in short, malformed, or duplicate model query lists with deterministic topic variations. Flash, Standard, and Deep get two, three, and five distinct initial queries respectively. Fallback variations retain dates supplied by the user and do not append the current year.
 
 DDGS backend availability varies by network, region, and upstream service. Independent live acceptance on the corrected application remains pending where network policy blocks search. The regression suite uses deterministic fixtures, and live runs use only retrieved snippets.
 
 ## Evidence and exports
 
-- Cited excerpts must match a retrieved snippet. Missing references and numeric details without an excerpt match are marked for review.
+- Cited excerpts must match a retrieved snippet. One optional citation-repair call with a 12-second model timeout can propose references for up to six uncited structured claims. The application keeps claim text and labels repaired references for review. Missing references and numeric details without an excerpt match are marked for review.
 - The evidence explorer displays source titles, original URLs, excerpts and associated claims. Distinct hostname counts indicate host diversity. They do not measure independent corroboration.
 - Search snippets can omit context or repeat the same material. DeepBrief does not retrieve source pages or independently verify facts. Its discrepancy check identifies differing numbers in otherwise matching snippets. It does not cover general contradictions or semantic support.
 - Export Markdown, Word (.docx) or PDF. Files are produced in memory and include citation numbers and original retrieved URLs. A Chromium download test and document parsers verified preservation of an accented Latin example. PDF embeds bundled Vera fonts with limited character coverage. Right-to-left layouts, CJK, emoji and full multilingual rendering remain unverified. Word rendering also depends on the fonts available in the reader.
 
 ## Privacy
 
-The AI provider receives the topic and retrieved snippets. Search engines selected by DDGS receive planned queries, which can contain information from the topic. Automatic routing can send a query to multiple engines. This also applies when the model runs locally. Enter only material you can share with the configured providers.
+The AI provider receives the topic and retrieved snippets. Search engines selected by DDGS receive planned queries, which can contain information from the topic. Automatic routing and the optional fallback can send a query to multiple engines. This also applies when the model runs locally. Enter only material you can share with the configured providers.
 
 The web app keeps typed keys and research results in the current session. **Clear research** removes the current topic and result. Browser downloads go directly to that session and use fixed filenames. Files already downloaded remain wherever the browser saved them.
 
@@ -70,6 +74,10 @@ The benchmark runs five fixed searches with 60 ms simulated I/O per search. It a
 | 3 | 121.4 ms | 121.5 ms |
 
 This Linux Python 3.12 run measured a **2.48×** search-stage speedup on the fixture. Live timings depend on backend availability, network latency, model latency and quotas. The synthetic end-to-end measurements exclude live inference.
+
+## DB-PR-02 verification
+
+Regression fixtures reproduce opaque redirect rows, empty alternatives, duplicate planning output, concatenated titles, malformed citation repairs, and failed UI status. Live DDGS timed out from this Cloud instance, and its loopback Ollama port was unavailable. Independent live acceptance remains pending on the target host.
 
 ## Next checkpoint
 
