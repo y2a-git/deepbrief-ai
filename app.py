@@ -86,6 +86,7 @@ st.info("Research topics are sent to web search and the selected AI provider. Do
 run_btn = st.button("🚀 Launch Research Agent", type="primary", use_container_width=True)
 
 if run_btn:
+    st.session_state.pop("research_result", None)
     if not topic.strip():
         st.warning("Please enter a research topic first.")
     elif not api_key.strip():
@@ -117,6 +118,11 @@ if run_btn:
 if "research_result" in st.session_state:
     result = st.session_state["research_result"]
     st.subheader(result["topic"])
+    if "timings" in result:
+        st.caption(f"Research duration: {result['timings']['total']:.1f} seconds")
+        with st.expander("Performance breakdown"):
+            for stage, seconds in result["timings"].items():
+                st.text(f"{stage}: {seconds:.2f} s")
     metrics = st.columns(3)
     metrics[0].metric("Search queries", len(result["queries"]))
     metrics[1].metric("Retrieved sources", len(result["sources"]))
