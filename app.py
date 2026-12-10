@@ -1,4 +1,7 @@
 import os
+from urllib.parse import urlsplit
+
+LOCAL_MODE = os.getenv("DEEPBRIEF_LOCAL_MODE") == "1"
 import streamlit as st
 from agent import DeepBriefAgent
 
@@ -41,10 +44,11 @@ st.caption("Autonomous Web Research & Executive Briefing Agent • Free Live Web
 
 with st.sidebar:
     st.header("⚙️ Agent Configuration")
-    provider_name = st.selectbox("Select AI Provider", list(PROVIDERS.keys()))
+    available = [name for name in PROVIDERS if LOCAL_MODE or not name.startswith(("Ollama", "Custom"))]
+    provider_name = st.selectbox("Select AI Provider", available)
     preset = PROVIDERS[provider_name]
 
-    base_url = st.text_input("Base URL", value=preset["base_url"])
+    base_url = st.text_input("Base URL", value=preset["base_url"], disabled=not LOCAL_MODE)
     model_name = st.text_input("Model ID", value=preset["model"])
 
     default_key = ""
