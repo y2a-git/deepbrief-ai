@@ -1,4 +1,5 @@
 import os
+from exports import export_docx, export_pdf
 
 LOCAL_MODE = os.getenv("DEEPBRIEF_LOCAL_MODE") == "1"
 import streamlit as st
@@ -124,6 +125,8 @@ if "research_result" in st.session_state:
     with briefing:
         st.markdown(result["report"])
 
+        st.download_button("Download Word (.docx)", data=export_docx(result["topic"], result["report"]), file_name="deepbrief_report.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        st.download_button("Download PDF", data=export_pdf(result["topic"], result["report"]), file_name="deepbrief_report.pdf", mime="application/pdf")
         st.download_button("Download briefing (.md)", data=result["report"], file_name="deepbrief_report.md", mime="text/markdown")
     with evidence:
         st.caption("Retrieved search snippets, not independently verified.")
