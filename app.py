@@ -1,5 +1,4 @@
 import os
-from urllib.parse import urlsplit
 
 LOCAL_MODE = os.getenv("DEEPBRIEF_LOCAL_MODE") == "1"
 import streamlit as st
@@ -105,22 +104,33 @@ if run_btn:
                 )
                 status.update(label="✅ Executive Briefing Ready!", state="complete", expanded=False)
 
-            st.markdown(result["report"])
+            st.session_state["research_result"] = result
 
-            col1, col2 = st.columns([1, 3])
-            with col1:
-                st.download_button(
-                    label="📥 Download Report (.md)",
-                    data=result["report"],
-                    file_name="deepbrief_report.md",
-                    mime="text/markdown",
-                )
-
-            with st.expander("🔗 View Raw Search Queries & Sources"):
-                st.write("**Executed Queries:**", result["queries"])
-                for src in result["sources"]:
-                    if src.get("url"):
-                        st.write(src["title"], src["url"])
-
-        except Exception as exc:
+        except Exception:
             st.error("Research failed. Check your endpoint, model, credentials and network connection.")
+
+if "research_result" in st.session_state:
+    result = st.session_state["research_result"]
+    st.subheader(result["topic"])
+    metrics = st.columns(3)
+    metrics[0].metric("Search queries", len(result["queries"]))
+    metrics[1].metric("Retrieved sources", len(result["sources"]))
+    metrics[2].metric("Evidence status", "Retrieved" if result["sources"] else "Insufficient")
+    briefing, evidence = st.tabs(["Executive briefing", "Evidence explorer"])
+    with briefing:
+        st.markdown(result["report"])
+
+        st.download_button("Download briefing (.md)", data=result["report"], file_name="deepbrief_report.md", mime="text/markdown")
+    with evidence:
+        st.caption("Retrieved search snippets, not independently verified.")
+        with st.expander("Executed queries"):
+            for query in result["queries"]:
+                st.text(query)
+        for index, source in enumerate(result["sources"], 1):
+            with st.container(border=True):
+                st.text(f"{index}. {source['title']}")
+                st.text(source["url"])
+                st.write(source["snippet"])
+    if st.button("Clear research"):
+        del st.session_state["research_result"]
+        st.rerun()
