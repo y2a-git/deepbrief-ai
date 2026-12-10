@@ -31,5 +31,18 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.agent.run_research("Topic", depth=6)
 
+    def test_search_deduplication(self):
+        self.agent.plan_queries = Mock(return_value=["alpha", "beta"])
+        self.agent.web_search = Mock(return_value=[{"url": "https://example.org", "title": "Example", "snippet": "Evidence"}])
+        self.agent.reflect_and_expand = Mock(return_value="ALPHA")
+        result = self.agent.run_research("Topic", depth=2)
+        self.assertEqual(self.agent.web_search.call_count, 2)
+        self.assertEqual(len(result["sources"]), 1)
+        self.assertEqual(result["queries"], ["alpha", "beta"])
+
+    def test_fallback_respects_depth(self):
+        self.agent._call_llm.return_value = "{}"
+        self.assertEqual(len(self.agent.plan_queries("Topic", depth=1)), 1)
+
 if __name__ == "__main__":
     unittest.main()
