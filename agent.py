@@ -3,6 +3,7 @@ import json
 import re
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter
 from urllib.parse import urlsplit
 from typing import Callable, Dict, List, Optional
 from openai import OpenAI
@@ -182,17 +183,20 @@ class DeepBriefAgent:
             raise ValueError("Enter a topic of 1–2000 characters.")
         if not isinstance(depth, int) or not 1 <= depth <= 5:
             raise ValueError("Search depth must be 1–5.")
+        started = perf_counter()
         log("Planning search strategy...")
         queries = self.plan_queries(topic, depth=depth)
 
+        planned = perf_counter()
         all_findings: List[Dict[str, str]] = []
         log(f"Searching {len(queries)} queries with up to three concurrent workers...")
         with ThreadPoolExecutor(max_workers=min(3, len(queries))) as pool:
             for findings in pool.map(lambda query: self.web_search(query, max_results=4), queries):
                 all_findings.extend(findings)
 
+        searched = perf_counter()
         log("Reviewing findings for knowledge gaps...")
-        all_findings = [f for f in all_findings if valid_source_url(f.get("url", ""))]
+        all_findings = list({f["url"]: f for f in all_findings if valid_source_url(f.get("url", ""))}.values())
         followup = self.reflect_and_expand(topic, all_findings) if all_findings else None
         if followup and followup.casefold() not in {q.casefold() for q in queries}:
             queries.append(followup)
@@ -200,15 +204,18 @@ class DeepBriefAgent:
             all_findings.extend(self.web_search(followup, max_results=4))
 
         all_findings = list({f["url"]: f for f in all_findings if valid_source_url(f.get("url", ""))}.values())
+        reflected = perf_counter()
         log("Synthesizing cited executive briefing...")
         report = self.synthesize_report(topic, all_findings)
 
+        finished = perf_counter()
         log("Research complete!")
         return {
             "topic": topic,
             "queries": queries,
             "sources": all_findings,
             "report": report,
+            "timings": {"planning": planned-started, "search": searched-planned, "reflection": reflected-searched, "synthesis": finished-reflected, "total": finished-started},
         }
 
 
