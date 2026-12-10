@@ -183,6 +183,7 @@ class SearchTests(unittest.TestCase):
                 TimeoutException("timeout"),
                 DDGSException("backend failure"),
                 [source("https://example.org")],
+                TimeoutException("timeout again"),
             ]
         )
         self.agent.search_workers = 1
@@ -328,6 +329,37 @@ class SessionTests(unittest.TestCase):
             first.button[1].click().run()
             self.assertNotIn("research_result", first.session_state)
             self.assertEqual(first.text_input("research_topic").value, "")
+
+    def test_search_failure_states_are_displayed(self):
+        with (
+            patch.object(
+                DeepBriefAgent,
+                "plan_queries",
+                return_value=["first", "second", "third"],
+            ),
+            patch.object(
+                DeepBriefAgent,
+                "web_search",
+                side_effect=[
+                    [],
+                    TimeoutException("private upstream timeout"),
+                    DDGSException("HTTP 429"),
+                ],
+            ),
+        ):
+            app = AppTest.from_file("app.py").run()
+            app.text_input("key_Google Gemini").set_value("typed-session-key")
+            app.text_input("research_topic").set_value("Example")
+            app.button[0].click().run()
+            self.assertFalse(app.exception)
+            messages = [item.value for item in app.text]
+            self.assertIn("first — No results returned.", messages)
+            self.assertIn("second — Search timed out.", messages)
+            self.assertIn(
+                "third — The search service limited requests. Try again later.",
+                messages,
+            )
+            self.assertNotIn("private upstream timeout", "\n".join(messages))
 
     def test_errors_do_not_echo_provider_details(self):
         with patch.object(

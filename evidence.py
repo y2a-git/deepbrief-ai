@@ -82,6 +82,7 @@ def collect_sources(findings, limit):
             "url": item["url"],
             "hostname": urlsplit(url).hostname,
             "snippet": snippet,
+            "search_backend": plain(item.get("search_backend"), 30),
         }
         if len(sources) == limit:
             break

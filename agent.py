@@ -5,10 +5,11 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
-from time import perf_counter
+from random import uniform
+from time import perf_counter, sleep
 
-from ddgs import DDGS
-from ddgs.exceptions import DDGSException, TimeoutException
+import httpx
+from ddgs.exceptions import DDGSException
 from dotenv import load_dotenv
 
 from evidence import (
@@ -26,10 +27,10 @@ from providers import (
     provider_http_client,
     valid_model,
 )
+from search import DDGSSearchProvider, SearchProvider, failure_reason
 
 load_dotenv()
 
-SEARCH_TIMEOUT = 7
 MAX_RESPONSE_BYTES = 128 * 1024
 REFLECTION_ANGLES = {
     "measurement": "recent data methodology",
@@ -86,7 +87,15 @@ def unique_queries(queries, limit):
 
 
 class DeepBriefAgent:
-    def __init__(self, api_key=None, base_url=None, model=None, *, search_workers=None):
+    def __init__(
+        self,
+        api_key=None,
+        base_url=None,
+        model=None,
+        *,
+        search_workers=None,
+        search_provider: SearchProvider | None = None,
+    ):
         self.base_url, self.api_key = endpoint_and_key(base_url, api_key)
         self.model = model or os.getenv("LLM_MODEL", CLOUD_PROVIDERS["OpenAI"][1])
         if not valid_model(self.model):
@@ -98,6 +107,9 @@ class DeepBriefAgent:
         )
         if type(self.search_workers) is not int or not 1 <= self.search_workers <= 5:
             raise ValueError("Search workers must be 1–5.")
+        self.search_provider = (
+            DDGSSearchProvider() if search_provider is None else search_provider
+        )
         self.client = provider_http_client()
 
     def __enter__(self):
@@ -139,38 +151,45 @@ class DeepBriefAgent:
         return content[:20000]
 
     def web_search(self, query, max_results=5):
-        """Fetch result snippets from a fixed search backend with a request timeout."""
-        with DDGS(timeout=SEARCH_TIMEOUT) as ddgs:
-            results = ddgs.text(query, max_results=max_results, backend="duckduckgo")
-            return [
-                {
-                    "title": item.get("title"),
-                    "url": item.get("href"),
-                    "snippet": item.get("body"),
-                }
-                for item in results[:max_results]
-                if isinstance(item, dict)
-            ]
+        return self.search_provider.search(query, max_results)
 
-    def _search_batch(self, queries, per_query):
+    def _search_batch(self, queries, per_query, *, retry_available):
         def search(query):
             try:
-                return self.web_search(query, max_results=per_query)[:per_query], None
-            except (TimeoutException, TimeoutError):
-                return [], "timeout"
-            except DDGSException:
-                return [], "unavailable"
+                results = self.web_search(query, max_results=per_query)[:per_query]
+            except (
+                DDGSException,
+                TimeoutError,
+                ConnectionError,
+                httpx.HTTPError,
+            ) as error:
+                return [], failure_reason(error)
+            return results, None if results else "empty"
 
         workers = min(getattr(self, "search_workers", 3), len(queries))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             outcomes = list(pool.map(search, queries))
+
+        retries = 0
+        # One retry across initial and follow-up searches. Allocate it in query
+        # order and skip it when the batch already received rate-limit feedback.
+        if retry_available and not any(
+            reason == "rate_limited" for _, reason in outcomes
+        ):
+            for index, (_, reason) in enumerate(outcomes):
+                if reason in {"timeout", "transient"}:
+                    sleep(uniform(0.2, 0.4))
+                    outcomes[index] = search(queries[index])
+                    retries = 1
+                    break
+
         results = [source for batch, _ in outcomes for source in batch]
         errors = [
             {"query": query, "reason": reason}
             for query, (_, reason) in zip(queries, outcomes)
             if reason
         ]
-        return results, errors
+        return results, errors, retries
 
     def plan_queries(self, topic, depth=3):
         year = datetime.now().year
@@ -268,10 +287,16 @@ class DeepBriefAgent:
         ) or [topic[:300]]
         planned = perf_counter()
         log(f"Searching {len(queries)} queries…")
-        findings, errors = self._search_batch(queries, limits.results_per_query)
+        findings, errors, retries = self._search_batch(
+            queries, limits.results_per_query, retry_available=True
+        )
         sources = collect_sources(findings, limits.sources)
         searched = perf_counter()
-        if limits.reflection and len({source["hostname"] for source in sources}) >= 2:
+        if (
+            limits.reflection
+            and len({source["hostname"] for source in sources}) >= 2
+            and not any(error["reason"] == "rate_limited" for error in errors)
+        ):
             log("Reviewing snippets for evidence gaps…")
             followup = self.reflect_and_expand(topic, sources)
             if followup and len(
@@ -279,9 +304,10 @@ class DeepBriefAgent:
             ) > len(queries):
                 log("Searching one follow-up query…")
                 queries.append(followup)
-                additional, followup_errors = self._search_batch(
-                    [followup], limits.results_per_query
+                additional, followup_errors, followup_retries = self._search_batch(
+                    [followup], limits.results_per_query, retry_available=not retries
                 )
+                retries += followup_retries
                 combined = collect_sources(
                     [*sources, *additional], limits.sources + limits.results_per_query
                 )
@@ -306,6 +332,7 @@ class DeepBriefAgent:
             "conflicts": conflicts,
             "report": report,
             "search_errors": errors,
+            "search_retries": retries,
             "hostnames": sorted({source["hostname"] for source in sources}),
             "timings": {
                 "planning": planned - started,

@@ -1,6 +1,6 @@
 # DeepBrief AI
 
-DeepBrief turns a research question into a briefing with citations to retrieved web snippets. The briefing and evidence explorer show which excerpts the model cited, mark unmatched excerpts and numeric details, and surface possible discrepancies between similarly worded snippets. Search uses DuckDuckGo through `ddgs` and requires no separate search API key.
+DeepBrief turns a research question into a briefing with citations to retrieved web snippets. The briefing and evidence explorer show which excerpts the model cited, mark unmatched excerpts and numeric details, and surface possible discrepancies between similarly worded snippets. Search uses automatic backend routing through `ddgs` and requires no separate search API key.
 
 ## Run locally
 
@@ -20,7 +20,7 @@ Select Google Gemini, Groq or OpenAI and enter your provider key. Each provider 
 
 Install and run Ollama, and pull a model such as `llama3.2`. Set `DEEPBRIEF_LOCAL_MODE=1` in your shell and start the UI with `python -m streamlit run app.py --server.address 127.0.0.1`. Select **Ollama** in the sidebar. For an OpenAI-compatible custom provider, set `DEEPBRIEF_CUSTOM_BASE_URL` to its exact API base before starting the app. The operator configures the URL. The UI accepts custom local credentials for the active session. Use HTTPS for remote custom providers. HTTP custom endpoints must use a loopback address.
 
-Local models keep model inference at the configured local service. DuckDuckGo still needs internet access to retrieve snippets. The regression suite and benchmark run offline with deterministic data. Model quality and support for the OpenAI-style chat completions request, including the token limit, depend on the selected model and provider.
+Local models keep model inference at the configured local service. Web search still needs internet access to retrieve snippets. The regression suite and benchmark run offline with deterministic data. Model quality and support for the OpenAI-style chat completions request, including the token limit, depend on the selected model and provider.
 
 ## Research modes
 
@@ -32,6 +32,14 @@ Local models keep model inference at the configured local service. DuckDuckGo st
 
 These are upper limits. Search uses up to three workers per run by default. Set `DEEPBRIEF_SEARCH_WORKERS` to an integer from 1 to 5 to change it. Queries are deduplicated case-insensitively and results are processed in query order. A timed-out search can leave the briefing with partial or insufficient evidence. The UI shows planning, search, reflection with any follow-up, synthesis and total timings.
 
+## Search backend and reliability
+
+Set `DEEPBRIEF_SEARCH_BACKEND` in the process environment or local `.env` before starting DeepBrief. The default, `auto`, lets DDGS choose among available text search engines. To use one engine, set `brave`, `duckduckgo`, `grokipedia`, `mojeek`, `startpage`, `wikipedia`, or `yahoo`. Unsupported values are rejected before a request. The UI reports the configured routing on each source. With `auto`, DDGS does not expose the individual engine that returned each result.
+
+The application uses a seven-second DDGS request timeout, per-run worker limits, and at most five simultaneous DDGS calls per process. DDGS can contact several engines within a single automatic call, so the seven seconds is a timeout setting for the underlying operations, not a wall-clock limit for a research run. A run can retry one timed-out search or identifiable transient network failure after a short randomized delay. The initial queries and follow-up share that retry budget. Empty responses and ordinary provider errors receive no automatic retry. Rate-limit feedback suppresses retries and further searches in that run. The UI distinguishes empty results, timeouts, rate limits, and provider failures. Partial results remain available as evidence when other searches fail.
+
+DDGS backend availability varies by network, region, and upstream service. Independent live acceptance on the corrected application remains pending where network policy blocks search. The regression suite uses deterministic fixtures, and live runs use only retrieved snippets.
+
 ## Evidence and exports
 
 - Cited excerpts must match a retrieved snippet. Missing references and numeric details without an excerpt match are marked for review.
@@ -41,7 +49,7 @@ These are upper limits. Search uses up to three workers per run by default. Set 
 
 ## Privacy
 
-The AI provider receives the topic and retrieved snippets. DuckDuckGo receives planned queries, which can contain information from the topic. Enter only material you can share with both services.
+The AI provider receives the topic and retrieved snippets. Search engines selected by DDGS receive planned queries, which can contain information from the topic. Automatic routing can send a query to multiple engines. This also applies when the model runs locally. Enter only material you can share with the configured providers.
 
 The web app keeps typed keys and research results in the current session. **Clear research** removes the current topic and result. Browser downloads go directly to that session and use fixed filenames. Files already downloaded remain wherever the browser saved them.
 

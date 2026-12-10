@@ -15,6 +15,15 @@ from providers import (
     local_mode_enabled,
     valid_local_url,
 )
+from search import SearchConfigurationError
+
+SEARCH_MESSAGES = {
+    "empty": "No results returned.",
+    "timeout": "Search timed out.",
+    "rate_limited": "The search service limited requests. Try again later.",
+    "transient": "The search service was temporarily unreachable.",
+    "unavailable": "The search service could not complete the request.",
+}
 
 MODE_HELP = {
     "Flash": "Up to 2 searches, 3 results per search, 6 snippets. Skips reflection.",
@@ -109,6 +118,8 @@ def show_evidence(result):
         with st.container(border=True):
             st.text(f"[{source['index']}] {source['title']}")
             st.text(source["url"])
+            if source.get("search_backend"):
+                st.caption(f"DDGS routing: {source['search_backend']}")
             st.text(source["snippet"])
             for claim in result["claims"]:
                 for ref in claim["references"]:
@@ -130,11 +141,17 @@ def show_result(result):
     with st.expander("Performance breakdown"):
         for stage, seconds in result["timings"].items():
             st.text(f"{stage.replace('_', ' ').capitalize()}: {seconds:.2f} s")
+    if result.get("search_retries"):
+        st.caption(f"Search retries used: {result['search_retries']}")
     if result["search_errors"]:
-        count = len(result["search_errors"])
         st.warning(
-            f"{count} search requests returned no results or encountered an error. The briefing uses the available snippets."
+            "Some searches did not return results. The briefing uses the available snippets."
+            if result["sources"]
+            else "Search returned no usable evidence."
         )
+        with st.expander("Search details"):
+            for item in result["search_errors"]:
+                st.text(f"{item['query']} — {SEARCH_MESSAGES[item['reason']]}")
     metrics = st.columns(3)
     metrics[0].metric("Search queries", len(result["queries"]))
     metrics[1].metric("Retrieved sources", len(result["sources"]))
@@ -181,9 +198,9 @@ def main():
 
     topic = st.text_input("Research topic", max_chars=2000, key="research_topic")
     st.info(
-        "The AI provider receives your topic and retrieved snippets. DuckDuckGo receives search queries "
+        "The AI provider receives your topic and retrieved snippets. The configured web search backend receives search queries "
         "derived from your topic, including when the model runs locally. Enter only information you can "
-        "share with those providers."
+        "share with those providers. Automatic routing may send a query to several search services."
     )
     if st.button("Launch research", type="primary"):
         st.session_state.pop("research_result", None)
@@ -204,6 +221,8 @@ def main():
                         label="Research finished", state="complete", expanded=False
                     )
                 st.session_state["research_result"] = result
+            except SearchConfigurationError as error:
+                st.error(str(error))
             except Exception:  # noqa: BLE001 - avoid logging provider or research data.
                 st.error(
                     "Research failed. Check the model, credentials and network connection."
