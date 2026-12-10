@@ -89,8 +89,12 @@ if run_btn:
         st.warning("Please enter a research topic first.")
     elif not api_key.strip():
         st.error("Please enter an API key in the left sidebar.")
+    elif not model_name.strip():
+        st.error("Enter a valid model ID.")
     else:
         try:
+            if not LOCAL_MODE and base_url != preset["base_url"]:
+                raise ValueError("Unsupported hosted endpoint")
             agent = DeepBriefAgent(api_key=api_key, base_url=base_url, model=model_name)
 
             with st.status("🤖 Agent is working...", expanded=True) as status:
