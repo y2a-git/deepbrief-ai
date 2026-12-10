@@ -82,3 +82,7 @@ Regression fixtures reproduce opaque redirect rows, empty alternatives, duplicat
 ## Next checkpoint
 
 Measure live search and model compatibility with non-sensitive topics, broaden document font and layout testing, and evaluate claim-to-excerpt alignment against a set of human-reviewed reports.
+
+## Release baseline — v0.1.0-beta (local research)
+
+Founder approved and PR #1 merged on 2026-12-11. Independent acceptance at `acee330c` verified live Ollama/DDGS retrieval, URL safeguards, exports and UI. PR CI passed; one push macOS job cancelled; local tests 39 passed, two AppTest timeouts. Concatenated titles remain partially resolved; both tested Deep runs had no validated cited claims. Treat unverified claims as review-required. Cloud-provider live compatibility is not verified. Release tag/publication pending.
