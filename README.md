@@ -63,3 +63,8 @@ Configure a supported provider and model in the app. Search does not require a s
 Development branch: bounded research requests, source URL filtering, numeric citation range checks, insufficient-evidence handling and regression tests. Source snippets are not independently fact-checked. Enter provider credentials explicitly in the web interface.
 
 Run regression tests with `python -m unittest discover -v` after installing any required dependencies. Test and release verification are pending.
+
+
+### Model integration checkpoint
+
+Hosted UI now restricts endpoints to built-in cloud providers. For a trusted local installation, set `DEEPBRIEF_LOCAL_MODE=1` before starting Streamlit to enable Ollama and custom endpoints. Do not enable this flag on a public deployment. Live provider compatibility remains unverified.
