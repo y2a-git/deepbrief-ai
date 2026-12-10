@@ -2,6 +2,7 @@ import os
 import json
 import re
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 from typing import Callable, Dict, List, Optional
 from openai import OpenAI
@@ -107,7 +108,7 @@ class DeepBriefAgent:
         parsed = _extract_json(raw)
         queries = parsed.get("queries", [])
         if not isinstance(queries, list) or not queries:
-            return [topic, f"{topic} trends {current_year}", f"{topic} key analysis"]
+            return [topic[:300], f"{topic[:260]} trends {current_year}", f"{topic[:260]} key analysis"][:depth]
         valid = list(dict.fromkeys(q.strip()[:300] for q in queries if isinstance(q, str) and q.strip()))
         return valid[:depth] or [topic]
 
@@ -185,14 +186,15 @@ class DeepBriefAgent:
         queries = self.plan_queries(topic, depth=depth)
 
         all_findings: List[Dict[str, str]] = []
-        for idx, query in enumerate(queries, start=1):
-            log(f"Searching web ({idx}/{len(queries)}): '{query}'")
-            all_findings.extend(self.web_search(query, max_results=4))
+        log(f"Searching {len(queries)} queries with up to three concurrent workers...")
+        with ThreadPoolExecutor(max_workers=min(3, len(queries))) as pool:
+            for findings in pool.map(lambda query: self.web_search(query, max_results=4), queries):
+                all_findings.extend(findings)
 
         log("Reviewing findings for knowledge gaps...")
         all_findings = [f for f in all_findings if valid_source_url(f.get("url", ""))]
         followup = self.reflect_and_expand(topic, all_findings) if all_findings else None
-        if followup:
+        if followup and followup.casefold() not in {q.casefold() for q in queries}:
             queries.append(followup)
             log(f"Running follow-up search: '{followup}'")
             all_findings.extend(self.web_search(followup, max_results=4))
