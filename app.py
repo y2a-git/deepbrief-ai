@@ -47,7 +47,7 @@ with st.sidebar:
     base_url = st.text_input("Base URL", value=preset["base_url"])
     model_name = st.text_input("Model ID", value=preset["model"])
 
-    default_key = os.getenv("LLM_API_KEY", "")
+    default_key = ""
     api_key = st.text_input(
         "API Key",
         value="ollama" if "Ollama" in provider_name else default_key,
@@ -76,6 +76,8 @@ topic = st.text_input(
     "What would you like DeepBrief AI to research?",
     placeholder="e.g., Competitive landscape of AI coding assistants in 2026",
 )
+
+st.info("Research topics are sent to web search and the selected AI provider. Do not enter confidential data. Retrieved citations are not independently verified.")
 
 run_btn = st.button("🚀 Launch Research Agent", type="primary", use_container_width=True)
 
@@ -114,7 +116,7 @@ if run_btn:
                 st.write("**Executed Queries:**", result["queries"])
                 for src in result["sources"]:
                     if src.get("url"):
-                        st.markdown(f"- [{src['title']}]({src['url']})")
+                        st.write(src["title"], src["url"])
 
         except Exception as exc:
-            st.error(f"Something went wrong: {exc}")
+            st.error("Research failed. Check your endpoint, model, credentials and network connection.")
