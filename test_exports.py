@@ -1,7 +1,10 @@
 import unittest
 from io import BytesIO
+
 from docx import Document
+
 from exports import export_docx, export_pdf
+
 
 class ExportTests(unittest.TestCase):
     def test_docx(self):

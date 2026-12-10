@@ -1,149 +1,217 @@
+"""Streamlit interface. Research and credentials live in the current session."""
+
 import os
-from exports import export_docx, export_pdf
+from base64 import b64encode
 
-LOCAL_MODE = os.getenv("DEEPBRIEF_LOCAL_MODE") == "1"
 import streamlit as st
-from agent import DeepBriefAgent
 
-st.set_page_config(
-    page_title="DeepBrief AI — Autonomous Research Agent",
-    page_icon="🔍",
-    layout="wide",
+from agent import MODES, DeepBriefAgent
+from evidence import SECTIONS, markdown_literal, plain
+from exports import export_docx, export_pdf
+from providers import (
+    CLOUD_PROVIDERS,
+    LOOPBACK_HOSTS,
+    OLLAMA_URL,
+    local_mode_enabled,
+    valid_local_url,
 )
 
-PROVIDERS = {
-    "Google Gemini (Free Tier Available)": {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "model": "gemini-3.5-flash-lite",
-        "key_hint": "Get a free key at aistudio.google.com",
-    },
-    "Groq (Ultra-Fast Free Tier)": {
-        "base_url": "https://api.groq.com/openai/v1",
-        "model": "openai/gpt-oss-120b",
-        "key_hint": "Get a free key at console.groq.com",
-    },
-    "OpenAI": {
-        "base_url": "https://api.openai.com/v1",
-        "model": "gpt-6.1-terra",
-        "key_hint": "Get a key at platform.openai.com",
-    },
-    "Ollama (100% Free Local)": {
-        "base_url": "http://localhost:11434/v1",
-        "model": "llama3.2",
-        "key_hint": "Use 'ollama' as the API key",
-    },
-    "Custom OpenAI-Compatible": {
-        "base_url": "",
-        "model": "",
-        "key_hint": "Enter your custom endpoint details",
-    },
+MODE_HELP = {
+    "Flash": "Up to 2 searches, 3 results per search, 6 snippets. Skips reflection.",
+    "Standard": "Up to 3 initial searches plus 1 follow-up, 4 results per search, 12 snippets.",
+    "Deep": "Up to 5 initial searches plus 1 follow-up, 4 results per search, 18 snippets.",
 }
 
-st.title("🔍 DeepBrief AI")
-st.caption("Autonomous Web Research & Executive Briefing Agent • Free Live Web Search • Multi-LLM")
 
-with st.sidebar:
-    st.header("⚙️ Agent Configuration")
-    available = [name for name in PROVIDERS if LOCAL_MODE or not name.startswith(("Ollama", "Custom"))]
-    provider_name = st.selectbox("Select AI Provider", available)
-    preset = PROVIDERS[provider_name]
-
-    base_url = st.text_input("Base URL", value=preset["base_url"], disabled=not LOCAL_MODE)
-    model_name = st.text_input("Model ID", value=preset["model"])
-
-    default_key = ""
-    api_key = st.text_input(
-        "API Key",
-        value="ollama" if "Ollama" in provider_name else default_key,
-        type="password",
-        help=preset["key_hint"],
-    )
-
-    research_depth = st.slider(
-        "Search Breadth (Queries)",
-        min_value=2,
-        max_value=5,
-        value=3,
-        help="More queries = deeper research, slightly longer run time.",
-    )
-
-    st.divider()
-    st.markdown(
-        "**How it works:**\n"
-        "1. 🧠 Plans search queries\n"
-        "2. 🌐 Searches live web (no search key needed)\n"
-        "3. 🔎 Checks for missing facts\n"
-        "4. 📝 Writes a cited briefing"
-    )
-
-topic = st.text_input(
-    "What would you like DeepBrief AI to research?",
-    placeholder="e.g., Competitive landscape of AI coding assistants in 2026",
-)
-
-st.info("Research topics are sent to web search and the selected AI provider. Do not enter confidential data. Retrieved citations are not independently verified.")
-
-run_btn = st.button("🚀 Launch Research Agent", type="primary", use_container_width=True)
-
-if run_btn:
-    st.session_state.pop("research_result", None)
-    if not topic.strip():
-        st.warning("Please enter a research topic first.")
-    elif not api_key.strip():
-        st.error("Please enter an API key in the left sidebar.")
-    elif not model_name.strip():
-        st.error("Enter a valid model ID.")
-    else:
-        try:
-            if not LOCAL_MODE and base_url != preset["base_url"]:
-                raise ValueError("Unsupported hosted endpoint")
-            agent = DeepBriefAgent(api_key=api_key, base_url=base_url, model=model_name)
-
-            with st.status("🤖 Agent is working...", expanded=True) as status:
-                def update_ui(message: str) -> None:
-                    st.write(f"• {message}")
-
-                result = agent.run_research(
-                    topic=topic.strip(),
-                    depth=research_depth,
-                    status_callback=update_ui,
+def show_briefing(result):
+    if not result["sources"]:
+        st.warning(
+            "No usable search snippets were retrieved. Try again or revise the topic."
+        )
+    elif not result["claims"]:
+        st.warning("The model returned no usable claims.")
+    for section, title in enumerate(SECTIONS, 1):
+        items = [claim for claim in result["claims"] if claim["section"] == section]
+        if not items:
+            continue
+        st.subheader(title)
+        for claim in items:
+            references = sorted({ref["index"] for ref in claim["references"]})
+            citations = " ".join(f"[{index}]" for index in references)
+            st.text(f"{claim['text']} {citations}".strip())
+            if not references or claim["invalid"]:
+                st.caption(
+                    "Review required. One or more references lacked a matching snippet excerpt."
                 )
-                status.update(label="✅ Executive Briefing Ready!", state="complete", expanded=False)
+            if claim.get("unmatched_numbers"):
+                st.caption(
+                    "Review required. A numeric detail is absent from the cited excerpts."
+                )
+    st.caption(
+        "Citations refer to search snippets. Review the source pages and original context before relying on the claims."
+    )
+    for first, second in result["conflicts"]:
+        st.warning(
+            f"Possible numerical discrepancy between snippets [{first}] and [{second}]."
+        )
 
-            st.session_state["research_result"] = result
+    show_downloads(result["topic"], result["report"])
 
-        except Exception:
-            st.error("Research failed. Check your endpoint, model, credentials and network connection.")
 
-if "research_result" in st.session_state:
-    result = st.session_state["research_result"]
-    st.subheader(result["topic"])
-    if "timings" in result:
-        st.caption(f"Research duration: {result['timings']['total']:.1f} seconds")
-        with st.expander("Performance breakdown"):
-            for stage, seconds in result["timings"].items():
-                st.text(f"{stage}: {seconds:.2f} s")
+def show_downloads(topic, report):
+    safe_title = markdown_literal(plain(topic, 2000)) or "Research briefing"
+    documents = (
+        (
+            "Download Word (.docx)",
+            "docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            export_docx(topic, report),
+        ),
+        ("Download PDF", "pdf", "application/pdf", export_pdf(topic, report)),
+        (
+            "Download Markdown",
+            "md",
+            "text/markdown",
+            f"# {safe_title}\n\n{report}".encode(),
+        ),
+    )
+    # Send the bytes within this session's iframe. Streamlit's standard media
+    # route is shared across sessions and identifies downloads by content hash.
+    links = []
+    for label, extension, mime, data in documents:
+        encoded = b64encode(data).decode("ascii")
+        links.append(
+            f'<a download="deepbrief_report.{extension}" href="data:{mime};base64,{encoded}">{label}</a>'
+        )
+    st.iframe(
+        """<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+        <style>
+        body { margin: 0; font: 15px system-ui, sans-serif; color-scheme: light dark; }
+        nav { display: flex; gap: 8px; flex-wrap: wrap; padding: 6px 3px; }
+        a { background: Field; color: FieldText; border: 1px solid GrayText; border-radius: 8px;
+            padding: 8px 11px; text-decoration: none; }
+        a:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+        </style><nav aria-label="Briefing downloads">"""
+        + "".join(links)
+        + "</nav></html>",
+        alt="Briefing downloads",
+    )
+
+
+def show_evidence(result):
+    st.caption(
+        "Retrieved search snippets. Multiple hostnames may publish the same underlying material."
+    )
+    with st.expander("Executed queries"):
+        for query in result["queries"]:
+            st.text(query)
+    for source in result["sources"]:
+        with st.container(border=True):
+            st.text(f"[{source['index']}] {source['title']}")
+            st.text(source["url"])
+            st.text(source["snippet"])
+            for claim in result["claims"]:
+                for ref in claim["references"]:
+                    if ref["source_id"] == source["id"]:
+                        st.text(f"Claim: {claim['text']}")
+                        st.text(f"Matched excerpt: {ref['quote']}")
+
+
+def clear_research():
+    st.session_state.pop("research_result", None)
+    st.session_state["research_topic"] = ""
+
+
+def show_result(result):
+    st.button("Clear research", on_click=clear_research)
+
+    st.text(result["topic"])
+    st.caption(f"Research duration: {result['timings']['total']:.1f} seconds")
+    with st.expander("Performance breakdown"):
+        for stage, seconds in result["timings"].items():
+            st.text(f"{stage.replace('_', ' ').capitalize()}: {seconds:.2f} s")
+    if result["search_errors"]:
+        count = len(result["search_errors"])
+        st.warning(
+            f"{count} search requests returned no results or encountered an error. The briefing uses the available snippets."
+        )
     metrics = st.columns(3)
     metrics[0].metric("Search queries", len(result["queries"]))
     metrics[1].metric("Retrieved sources", len(result["sources"]))
-    metrics[2].metric("Evidence status", "Retrieved" if result["sources"] else "Insufficient")
+    metrics[2].metric("Distinct hostnames", len(result["hostnames"]))
     briefing, evidence = st.tabs(["Executive briefing", "Evidence explorer"])
     with briefing:
-        st.markdown(result["report"])
-
-        st.download_button("Download Word (.docx)", data=export_docx(result["topic"], result["report"]), file_name="deepbrief_report.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-        st.download_button("Download PDF", data=export_pdf(result["topic"], result["report"]), file_name="deepbrief_report.pdf", mime="application/pdf")
-        st.download_button("Download briefing (.md)", data=result["report"], file_name="deepbrief_report.md", mime="text/markdown")
+        show_briefing(result)
     with evidence:
-        st.caption("Retrieved search snippets, not independently verified.")
-        with st.expander("Executed queries"):
-            for query in result["queries"]:
-                st.text(query)
-        for index, source in enumerate(result["sources"], 1):
-            with st.container(border=True):
-                st.text(f"{index}. {source['title']}")
-                st.text(source["url"])
-                st.write(source["snippet"])
-    if st.button("Clear research"):
-        del st.session_state["research_result"]
-        st.rerun()
+        show_evidence(result)
+
+
+def main():
+    st.set_page_config(page_title="DeepBrief AI", page_icon="🔍", layout="wide")
+    st.title("DeepBrief AI")
+    st.caption("Live web research with snippet-linked briefings")
+    local_mode = local_mode_enabled()
+    if local_mode and st.get_option("server.address") not in LOOPBACK_HOSTS:
+        st.error(
+            "Local mode requires binding Streamlit to loopback. Use --server.address 127.0.0.1."
+        )
+        st.stop()
+    providers = CLOUD_PROVIDERS.copy()
+    if local_mode:
+        providers["Ollama"] = (OLLAMA_URL, "llama3.2")
+        custom_url = os.getenv("DEEPBRIEF_CUSTOM_BASE_URL", "").rstrip("/")
+        if valid_local_url(custom_url):
+            providers["Custom OpenAI-compatible"] = (custom_url, "")
+
+    with st.sidebar:
+        provider = st.selectbox("AI provider", list(providers))
+        endpoint, default_model = providers[provider]
+        model = st.text_input(
+            "Model ID", value=default_model, max_chars=160, key=f"model_{provider}"
+        )
+        key = st.text_input(
+            "API key",
+            type="password",
+            value="ollama" if provider == "Ollama" else "",
+            max_chars=4096,
+            key=f"key_{provider}",
+        )
+        mode = st.selectbox("Research mode", list(MODES), index=1)
+        st.caption(MODE_HELP[mode])
+
+    topic = st.text_input("Research topic", max_chars=2000, key="research_topic")
+    st.info(
+        "The AI provider receives your topic and retrieved snippets. DuckDuckGo receives search queries "
+        "derived from your topic, including when the model runs locally. Enter only information you can "
+        "share with those providers."
+    )
+    if st.button("Launch research", type="primary"):
+        st.session_state.pop("research_result", None)
+        if not topic.strip() or not model.strip() or not key.strip():
+            st.warning("Enter a topic, model ID and API key.")
+        else:
+            try:
+                with (
+                    DeepBriefAgent(
+                        api_key=key, base_url=endpoint, model=model
+                    ) as agent,
+                    st.status("Research in progress", expanded=True) as status,
+                ):
+                    result = agent.run_research(
+                        topic.strip(), mode=mode, status_callback=st.text
+                    )
+                    status.update(
+                        label="Research finished", state="complete", expanded=False
+                    )
+                st.session_state["research_result"] = result
+            except Exception:  # noqa: BLE001 - avoid logging provider or research data.
+                st.error(
+                    "Research failed. Check the model, credentials and network connection."
+                )
+
+    if "research_result" in st.session_state:
+        show_result(st.session_state["research_result"])
+
+
+if __name__ == "__main__":
+    main()

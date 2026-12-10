@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import Mock
+
 from agent import DeepBriefAgent, _extract_json, valid_source_url
+
 
 class ResearchTests(unittest.TestCase):
     def setUp(self):
